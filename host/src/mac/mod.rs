@@ -221,7 +221,7 @@ pub fn languages() -> String {
     let mut v: Vec<String> = vec![];
     if !env.is_empty() && env != "C" { v.push(env.clone()); }
     if !apple.is_empty() && !v.contains(&apple) { v.push(apple.clone()); }
-    if !env.is_empty() && !v.contains(&env) { v.push(env); }
+    if !env.is_empty() && !v.contains(&env) { v.push(env.clone()); }
     let list: Vec<&str> = v.iter().map(|s| s.as_str()).collect();
     let lang = if list.is_empty() { String::from("en-US") } else { list[0].to_string() };
     let mut all: Vec<String> = Vec::new();
