@@ -311,7 +311,7 @@ fn memory(data: &str) -> Option<(String, u64)> {
     let mine = name(&data);
     // Memory of the computer and room on the temp volume
     let mut mem: u64 = 0; let mut msize = std::mem::size_of::<u64>();
-    unsafe { sysctl_u64_name(c"hw.memsize", &mut mem as *mut u64 as *mut _, &mut msize); }
+    unsafe { sysctl_u64_name(c"hw.memsize".as_ptr(), &mut mem as *mut u64 as *mut _, &mut msize); }
     let free = mem / 2;
     let base = std::env::var("TMPDIR").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/tmp".into());
     let d = format!("{}/{}", base.trim_end_matches('/'), mine);

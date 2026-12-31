@@ -227,8 +227,7 @@ pub fn languages() -> String {
     let mut all: Vec<String> = Vec::new();
     if !apple.is_empty() { all.push(apple); }
     all.extend(list.into_iter().map(|s| s.to_string()));
-    let refs: Vec<&str> = all.iter().map(|s| s.as_str()).collect();
-    tinydroid_core::machine::languages(&refs, &if env.is_empty() { lang } else { env })
+    tinydroid_core::machine::languages(&all, &if env.is_empty() { lang } else { env })
 }
 
 pub fn hours() -> Option<bool> { None }
@@ -246,7 +245,7 @@ pub fn cpu() -> f64 {
 pub fn spent() -> u64 { unsafe { clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID_NS) } }
 
 /// The same for this thread alone
-pub fn alone() -> u64 { thread_cpu_ns(libc::pthread_self()) }
+pub fn alone() -> u64 { unsafe { thread_cpu_ns(libc::pthread_self()) } }
 
 /// Thread CPU time in ns (thread_info THREAD_BASIC_INFO: user+system seconds/microseconds)
 pub fn thread_cpu_ns(t: libc::pthread_t) -> u64 {
