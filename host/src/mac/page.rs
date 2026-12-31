@@ -264,7 +264,7 @@ pub unsafe fn segv(_: i32, i: *mut libc::siginfo_t, ctx: *mut libc::c_void) {
 // ---- C functions that hand memory to the kernel ----
 // On macOS the kernel also returns EFAULT when a system call touches a packed (PROT_NONE) page, so the same hooks as on Linux are needed.
 // They call `libc::syscall` (not libc::read etc., which would resolve back to these overridden symbols).
-use libc::{c_int, c_void, iovec, off_t, size_t, sockaddr, socklen_t, ssize_t};
+use libc::{c_int, iovec, off_t, size_t, sockaddr, socklen_t, ssize_t};
 unsafe fn sc(n: c_int, a: usize, b: usize, c: usize, d: usize) -> isize { libc::syscall(n, a, b, c, d) as isize }
 #[no_mangle] unsafe extern "C" fn read(f: c_int, b: *mut c_void, n: size_t) -> ssize_t { touch(b as usize, n); sc(3, f as usize, b as usize, n, 0) }
 unsafe fn parts(b: usize, n: usize, f: impl Fn(usize, usize) -> isize) -> ssize_t {
