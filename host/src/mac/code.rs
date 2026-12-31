@@ -140,12 +140,14 @@ pub fn install() { for s in [SIGFPE, SIGILL, SIGTRAP] { catch(s); } }
 #[allow(dead_code)]
 pub fn inside(_ip: usize) -> bool { false }
 
-/// A fault: registers are in the macOS thread state (qword indices equal x86 register numbers 0..15, rip 16, rflags 17; xmm at __fs).
+/// The x86 register number -> qword index in macOS thread state: rax, rbx, rcx, rdx, rdi, rsi, rbp, rsp, r8..r15.
+const TS: [usize; 16] = [0, 2, 3, 1, 7, 6, 5, 4, 8, 9, 10, 11, 12, 13, 14, 15];
+/// A fault: registers are in the macOS thread state (qword indices rax0 rbx1 rcx2 rdx3 rdi4 rsi5 rbp6 rsp7 r8..r15; rip16; rflags17; xmm at __fs).
 pub unsafe fn resume(ctx: *mut c_void, a: usize) -> bool {
     let g = ts(ctx);
-    let mut r = trap::Regs { gp: std::array::from_fn(|k| *g.add(k)), ip: *g.add(16), flags: *g.add(17), xmm: xmm(ctx) };
+    let mut r = trap::Regs { gp: std::array::from_fn(|k| *g.add(TS[k])), ip: *g.add(16), flags: *g.add(17), xmm: xmm(ctx) };
     if !trap::fault(&mut r, a as u64) { return false; }
-    for (k, v) in r.gp.iter().enumerate() { *g.add(k) = *v; }
+    for (k, v) in r.gp.iter().enumerate() { *g.add(TS[k]) = *v; }
     *g.add(16) = r.ip;
     *g.add(17) = r.flags;
     true
