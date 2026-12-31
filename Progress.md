@@ -16,8 +16,9 @@ Everything is compiled on GitHub Actions only; the local Mac is for downloading 
 - [x] Read README, LICENSE, NOTICE and `docs/` (`README`, `building`, `architecture`, `testing`, `usage` referenced).
 - [x] Read host/core layout, platform layers (`host/src/unix`, `host/src/win`), build scripts and CI workflows.
 - [x] Private repo `out-dated/tinydroid-macos` created and confirmed private; `upstream` remote added; history kept.
-- [ ] Step 1 plan approved by user.
-- [ ] Step 2 CI workflow (ubuntu-24.04 image/Java job + macos-15-intel Rust/test/package job).
+- [x] Step 1 plan approved by user.
+- [x] Step 2 CI workflow (ubuntu-24.04 image/Java job + macos-15-intel Rust/test/package job) created; first run pending.
+- [x] macOS host layer added under `host/src/mac/` (Mach/libproc sockets, fs, page, code, one-device claim, browser, link, no-window mode); native Cocoa window/CoreAudio and CGL GPU are still TODOs.
 - [ ] Milestone 1: program compiles and `--help` runs.
 - [ ] Milestone 2: `--serve 8080` shows Android home screen.
 - [ ] Milestone 3: simple APK without native code installs and opens.

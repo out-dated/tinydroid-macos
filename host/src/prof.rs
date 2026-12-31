@@ -5,6 +5,20 @@ use std::alloc::{GlobalAlloc, Layout};
 use std::collections::HashMap;
 use std::sync::atomic::*;
 extern "C" { fn backtrace(b: *mut *mut std::ffi::c_void, n: i32) -> i32; fn backtrace_symbols_fd(b: *const *mut std::ffi::c_void, n: i32, fd: i32); }
+
+#[cfg(target_os = "macos")]
+unsafe fn ctx_ip(u: *mut std::ffi::c_void) -> usize { crate::os::ctx_ip(u) }
+#[cfg(not(target_os = "macos"))]
+unsafe fn ctx_ip(u: *mut std::ffi::c_void) -> usize { (*(u as *const libc::ucontext_t)).uc_mcontext.gregs[libc::REG_RIP as usize] as usize }
+#[cfg(target_os = "macos")]
+unsafe fn ctx_ip_rbx(u: *mut std::ffi::c_void) -> (usize, usize) { crate::os::ctx_ip_rbx(u) }
+#[cfg(not(target_os = "macos"))]
+unsafe fn ctx_ip_rbx(u: *mut std::ffi::c_void) -> (usize, usize) { let g = &(*(u as *const libc::ucontext_t)).uc_mcontext.gregs; (g[libc::REG_RIP as usize] as usize, g[libc::REG_RBX as usize] as usize) }
+#[cfg(target_os = "macos")]
+fn image_base() -> usize { crate::os::image_base() }
+#[cfg(not(target_os = "macos"))]
+fn image_base() -> usize { let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default(); usize::from_str_radix(maps.split('-').next().unwrap_or("0"), 16).unwrap_or(0) }
+
 pub struct Prof;
 /// The allocator of the system, which believes whatever it is told, behind one that does not
 #[allow(non_upper_case_globals)]
@@ -49,8 +63,7 @@ unsafe impl GlobalAlloc for Prof {
 /// Write "bytes addr addr ..." per stack, relative to the program's base.
 pub fn dump(path: &str) {
     BUSY.store(true, Ordering::Relaxed);
-    let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
-    let base = usize::from_str_radix(maps.split('-').next().unwrap_or("0"), 16).unwrap_or(0);
+    let base = image_base();
     let mut v: HashMap<usize, (usize, usize)> = HashMap::new();
     let mut o = String::new();
     unsafe {
@@ -97,14 +110,14 @@ extern "C" fn tick(_: i32, _i: *mut libc::siginfo_t, u: *mut std::ffi::c_void) {
     unsafe { let mut t: libc::timespec = std::mem::zeroed(); libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t); W[k] = (t.tv_sec as u64 * 1_000_000 + t.tv_nsec as u64 / 1000) as u32; }
     // in the middle of packing nothing of the heap may be touched, and who looks for the callers may do that
     #[cfg(target_arch = "x86_64")]
-    if crate::cold::mine() { #[allow(static_mut_refs)] unsafe { if let Some(s) = S.get_mut(k) { s[2] = (*(u as *const libc::ucontext_t)).uc_mcontext.gregs[libc::REG_RIP as usize] as usize; s[3] = BY.load(Ordering::Relaxed); s[0] = 1; s[1] = 1; if k > 0 { P[k] = P[k - 1]; T[k] = T[k - 1]; } } } return; }
+    if crate::cold::mine() { #[allow(static_mut_refs)] unsafe { if let Some(s) = S.get_mut(k) { s[2] = ctx_ip(u); s[3] = BY.load(Ordering::Relaxed); s[0] = 1; s[1] = 1; if k > 0 { P[k] = P[k - 1]; T[k] = T[k - 1]; } } } return; }
     unsafe { let mut b = [std::ptr::null_mut(); DEEP]; let n = backtrace(b.as_mut_ptr(), DEEP as i32) as usize; #[allow(static_mut_refs)] if let Some(s) = S.get_mut(k) { for i in 0..n { s[i] = b[i] as usize; } } }
     #[cfg(target_arch = "x86_64")]
     unsafe {
         let v = VM.load(Ordering::Relaxed);
         if !v.is_null() && !crate::cold::mine() { P[k] = (*v).ext.fw.pulse.cost.as_ref().map_or(0, |c| c.each.len() as u32); T[k] = if (*v).last == 0 { 1 } else { (*v).last }; }
         #[allow(static_mut_refs)]
-        if let (false, Some(m)) = (v.is_null() || crate::cold::mine(), M.get_mut(k)) { let g = &(*(u as *const libc::ucontext_t)).uc_mcontext.gregs; tinydroid_core::dj::chain(&*v, g[libc::REG_RIP as usize] as u64, g[libc::REG_RBX as usize] as u64, m); }
+        if let (false, Some(m)) = (v.is_null() || crate::cold::mine(), M.get_mut(k)) { let (ip, rbx) = ctx_ip_rbx(u); tinydroid_core::dj::chain(&*v, ip as u64, rbx as u64, m); }
     }
 }
 /// Whoever came for a page that he may not use, while that is seen to: the only caller that `tick` can name then
@@ -112,7 +125,7 @@ static BY: AtomicUsize = AtomicUsize::new(0);
 pub struct By;
 impl Drop for By { fn drop(&mut self) { BY.store(0, Ordering::Relaxed); } }
 #[cfg(target_arch = "x86_64")]
-pub fn by(u: *mut std::ffi::c_void) -> Option<By> { if !TICKS.load(Ordering::Relaxed) { return None; } BY.store(unsafe { (*(u as *const libc::ucontext_t)).uc_mcontext.gregs[libc::REG_RIP as usize] as usize }, Ordering::Relaxed); Some(By) }
+pub fn by(u: *mut std::ffi::c_void) -> Option<By> { if !TICKS.load(Ordering::Relaxed) { return None; } BY.store(unsafe { ctx_ip(u) }, Ordering::Relaxed); Some(By) }
 /// Take the place of the program four thousand times a second, as long as it works: one minute of that.
 pub fn cpu(on: bool, path: &str, java: &dyn Fn(u64) -> Option<String>) {
     unsafe {
@@ -131,17 +144,17 @@ pub fn cpu(on: bool, path: &str, java: &dyn Fn(u64) -> Option<String>) {
         }
         // (a timer of the kernel that looks at the work done comes only every four milliseconds)
         TICKS.store(on, Ordering::Relaxed);
-        if on { let me = libc::pthread_self(); let mut c = 0; libc::pthread_getcpuclockid(me, &mut c); WORK.store(0, Ordering::Relaxed); std::thread::spawn(move || { let (mut was, mut first) = (0, 0); while TICKS.load(Ordering::Relaxed) {
-            libc::usleep(250);
-            let mut t: libc::timespec = std::mem::zeroed();
-            libc::clock_gettime(c, &mut t);
-            let t = t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64;
+        if on { let me = libc::pthread_self(); #[cfg(not(target_os = "macos"))] let mut c = 0; #[cfg(not(target_os = "macos"))] libc::pthread_getcpuclockid(me, &mut c); WORK.store(0, Ordering::Relaxed); std::thread::spawn(move || { let (mut was, mut first) = (0, 0); while TICKS.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_micros(250));
+            #[cfg(target_os = "macos")]
+            let t = crate::os::thread_cpu_ns(me);
+            #[cfg(not(target_os = "macos"))]
+            let t = { let mut t: libc::timespec = unsafe { std::mem::zeroed() }; unsafe { libc::clock_gettime(c, &mut t) }; t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64 };
             if first == 0 { first = t; }
             WORK.store(t - first, Ordering::Relaxed);
             if t > was + 100_000 { was = t; libc::pthread_kill(me, libc::SIGPROF); }
         } }); return; }
-        let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
-        let base = usize::from_str_radix(maps.split('-').next().unwrap_or("0"), 16).unwrap_or(0);
+        let base = image_base();
         let mut o = format!("@ {}\n", WORK.load(Ordering::Relaxed) / N.load(Ordering::Relaxed).max(1) as u64);
         #[allow(static_mut_refs)]
         for (k, s) in S.iter().take(N.load(Ordering::Relaxed)).enumerate() { if s[2] == 0 { continue; }
@@ -194,7 +207,7 @@ pub fn asked(a: usize, u: *mut std::ffi::c_void) {
     if k >= MAX { return; }
     IN.set(true);
     unsafe {
-        let ip = (*(u as *const libc::ucontext_t)).uc_mcontext.gregs[libc::REG_RIP as usize] as usize;
+        let ip = ctx_ip(u);
         P[k] = (place as u32) << 8 | state as u32;
         #[allow(static_mut_refs)]
         if let Some(s) = S.get_mut(k) {
@@ -221,8 +234,7 @@ pub fn who(on: bool, path: &str, java: &dyn Fn(u64) -> Option<String>, places: &
             return;
         }
         ASKS.store(false, Ordering::Relaxed);
-        let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
-        let base = usize::from_str_radix(maps.split('-').next().unwrap_or("0"), 16).unwrap_or(0);
+        let base = image_base();
         let name = |a: usize| -> Option<String> { java(a as u64).or_else(|| tinydroid_core::a64::jit::jit().and_then(|j| j.place(a as u64))) };
         let mut o = String::new();
         for (n, a, b) in places() { o.push_str(&format!("@{} {a:x} {b}\n", n.replace(' ', "_"))); }

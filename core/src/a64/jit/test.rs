@@ -2,8 +2,11 @@
 //! everything has to be the same afterwards. TRIALS and SEED from outside make it longer or other.
 use super::*;
 use std::sync::{Mutex, MutexGuard};
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[path = "../../../../host/src/unix/code.rs"]
+mod code;
+#[cfg(target_os = "macos")]
+#[path = "../../../../host/src/mac/code.rs"]
 mod code;
 #[cfg(windows)]
 #[path = "../../../../host/src/win/code.rs"]
@@ -335,8 +338,10 @@ fn edge() -> u64 {
     extern "C" { fn mmap(a: usize, n: usize, p: i32, f: i32, fd: i32, o: i64) -> usize; fn mprotect(a: usize, n: usize, p: i32) -> i32; }
     #[cfg(windows)]
     extern "system" { fn VirtualAlloc(a: usize, n: usize, t: u32, p: u32) -> usize; }
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     return unsafe { let p = mmap(0, 8192, 3, 0x22, -1, 0); mprotect(p + 4096, 4096, 0); p as u64 + 4096 };
+    #[cfg(target_os = "macos")]
+    return unsafe { let p = mmap(0, 8192, 3, 0x1002, -1, 0); mprotect(p + 4096, 4096, 0); p as u64 + 4096 };
     #[cfg(windows)]
     return unsafe { let p = VirtualAlloc(0, 65536, 0x2000, 4); VirtualAlloc(p, 4096, 0x1000, 4); p as u64 + 4096 };
 }

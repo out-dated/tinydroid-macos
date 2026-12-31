@@ -52,7 +52,17 @@ core::arch::global_asm!(
     "pop rcx", "pop r15", "pop r14", "pop r13", "pop r12", "pop rbx", "pop rbp", "ret",
     ".seh_endproc",
 );
-#[cfg(all(target_arch = "x86_64", not(windows)))]
+#[cfg(all(target_arch = "x86_64", target_os = "macos"))]
+core::arch::global_asm!(
+    ".globl _tinydroid_guard", "_tinydroid_guard:",
+    "push rbp", "push rbx", "push r12", "push r13", "push r14", "push r15", "push rcx",
+    "mov [rcx], rsp", "mov rax, rdi", "mov rdi, rsi", "mov rsi, rdx", "call rax",
+    ".globl _tinydroid_land", "_tinydroid_land:",
+    "pop rcx", "pop r15", "pop r14", "pop r13", "pop r12", "pop rbx", "pop rbp", "ret",
+);
+#[cfg(all(target_arch = "x86_64", target_os = "macos"))]
+core::arch::global_asm!(".globl _tinydroid_guard1", "_tinydroid_guard1:", "jmp _tinydroid_guard");
+#[cfg(all(target_arch = "x86_64", not(any(windows, target_os = "macos"))))]
 core::arch::global_asm!(
     ".globl tinydroid_guard", "tinydroid_guard:",
     "push rbp", "push rbx", "push r12", "push r13", "push r14", "push r15", "push rcx",
@@ -61,7 +71,7 @@ core::arch::global_asm!(
     "pop rcx", "pop r15", "pop r14", "pop r13", "pop r12", "pop rbx", "pop rbp", "ret",
 );
 // The same for a function of the system's own kind with one argument: where the kinds differ, nobody has to save ten registers for numbers once more
-#[cfg(all(target_arch = "x86_64", not(windows)))]
+#[cfg(all(target_arch = "x86_64", not(any(windows, target_os = "macos"))))]
 core::arch::global_asm!(".globl tinydroid_guard1", "tinydroid_guard1:", "jmp tinydroid_guard");
 #[cfg(all(target_arch = "x86_64", windows))]
 core::arch::global_asm!(

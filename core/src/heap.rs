@@ -215,6 +215,19 @@ extern "C" {
     fn mmap(a: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
     fn madvise(a: *mut u8, len: usize, adv: i32) -> i32;
 }
+/// MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE (Linux) or MAP_PRIVATE|MAP_ANON (macOS). On Windows the host provides an mmap that takes the Linux flags.
+#[cfg(target_os = "macos")]
+const RESERVE_FLAGS: i32 = 0x1002;
+#[cfg(not(target_os = "macos"))]
+const RESERVE_FLAGS: i32 = 0x4022;
+/// Return whole pages of the heap (and its tables) to the system, so that they read as zero again later.
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn release(a: *mut u8, n: usize) {
+    #[cfg(target_os = "macos")]
+    { mmap(a, n, 3, 0x1002 | 0x10, -1, 0); }
+    #[cfg(not(target_os = "macos"))]
+    { madvise(a, n, 4); }
+}
 
 /// Where objects begin: a bit for each four bytes of the heap
 pub struct Starts(Vec<u64>);
@@ -227,12 +240,13 @@ impl Heap {
     pub fn new() -> Heap {
         unsafe {
             // PROT_READ|WRITE, MAP_PRIVATE|ANON|NORESERVE: address space only
-            let base = mmap(std::ptr::null_mut(), RESERVE, 3, 0x4022, -1, 0) as usize;
+            let base = mmap(std::ptr::null_mut(), RESERVE, 3, RESERVE_FLAGS, -1, 0) as usize;
             let tables = (RESERVE >> CARD_SHIFT << 1) + (RESERVE >> 5) + Heap::TABLES;
-            let cards = mmap(std::ptr::null_mut(), tables, 3, 0x4022, -1, 0);
+            let cards = mmap(std::ptr::null_mut(), tables, 3, RESERVE_FLAGS, -1, 0);
             assert!(base as isize != -1 && cards as isize != -1, "cannot reserve the heap");
-            madvise(base as *mut u8, RESERVE, 15); // no transparent huge pages
-            madvise(cards, tables, 15);
+            #[cfg(not(target_os = "macos"))]
+            { madvise(base as *mut u8, RESERVE, 15); // no transparent huge pages
+            madvise(cards, tables, 15); }
             let mut h = Heap::empty(base, cards, cards.add(RESERVE >> CARD_SHIFT));
             h.marks = cards.add(RESERVE >> CARD_SHIFT << 1) as *mut u32;
             h.seeds = h.marks.add(RESERVE >> 7);
@@ -412,7 +426,7 @@ impl Heap {
     /// The pages of a free region go back at once.
     pub(crate) fn give_back(&mut self, i: u32) {
         #[cfg(not(target_arch = "wasm32"))]
-        unsafe { madvise(self.ptr(i << RSHIFT), RSIZE as usize, 4); }
+        unsafe { release(self.ptr(i << RSHIFT), RSIZE as usize); }
         self.regions[i as usize].clean = true;
     }
     /// Give the pages of free regions back, keeping a few for the next burst.
@@ -429,7 +443,7 @@ impl Heap {
                         self.regions[i].clean = true;
                         i += 1;
                     }
-                    unsafe { madvise(self.ptr((s as u32) << RSHIFT), (i - s) * RSIZE as usize, 4); }
+                    unsafe { release(self.ptr((s as u32) << RSHIFT), (i - s) * RSIZE as usize); }
                 } else { i += 1; }
             }
         }
@@ -607,10 +621,10 @@ impl Heap {
     pub(crate) fn drop_marks(&mut self) { self.drop_table(self.marks, 5); }
     /// A bit for each word of the heap (5), or a word for each card (7): all of them go.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn drop_table(&mut self, t: *mut u32, k: u32) { unsafe { madvise(t as *mut u8, (self.regions.len() << (RSHIFT - k)).next_multiple_of(4096), 4); } }
+    pub(crate) fn drop_table(&mut self, t: *mut u32, k: u32) { unsafe { release(t as *mut u8, (self.regions.len() << (RSHIFT - k)).next_multiple_of(4096)); } }
     /// Nothing is looked into any more.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn no_looks(&mut self) { if self.steps.visits.done != 0 { unsafe { madvise(self.looks, (crate::visits::KEPT * crate::seeds::LOOK).next_multiple_of(4096), 4); } } }
+    pub(crate) fn no_looks(&mut self) { if self.steps.visits.done != 0 { unsafe { release(self.looks, (crate::visits::KEPT * crate::seeds::LOOK).next_multiple_of(4096)); } } }
     /// All marks go; what they took after a full cycle is given back.
     #[cfg(not(target_arch = "wasm32"))]
     fn unmark_all(&mut self) {

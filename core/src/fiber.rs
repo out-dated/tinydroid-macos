@@ -11,6 +11,13 @@ pub type Work = unsafe extern "C" fn(*mut c_void);
 mod way {
     use super::*;
     // (saves where this stack is, goes on with the other one; what a function has to keep is on the stack that is left)
+    #[cfg(target_os = "macos")]
+    std::arch::global_asm!(
+        ".globl _tinydroid_swap", "_tinydroid_swap:",
+        "push rbp", "push rbx", "push r12", "push r13", "push r14", "push r15", "sub rsp, 8", "stmxcsr [rsp]", "fnstcw [rsp + 4]",
+        "mov [rdi], rsp", "mov rsp, rsi",
+        "ldmxcsr [rsp]", "fldcw [rsp + 4]", "add rsp, 8", "pop r15", "pop r14", "pop r13", "pop r12", "pop rbx", "pop rbp", "ret");
+    #[cfg(not(target_os = "macos"))]
     std::arch::global_asm!(
         ".globl tinydroid_swap", "tinydroid_swap:",
         "push rbp", "push rbx", "push r12", "push r13", "push r14", "push r15", "sub rsp, 8", "stmxcsr [rsp]", "fnstcw [rsp + 4]",

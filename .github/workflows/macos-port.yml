@@ -1,0 +1,118 @@
+name: macos-port
+# Manual trigger only. Builds the Android system image and Java parts on Ubuntu, then builds, tests and packages Tinydroid for macOS Intel.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: "macos-port-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Android image + Java parts (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: install build dependencies (CI only)
+        run: sudo apt-get update -q && sudo apt-get install -yq clang lld openjdk-17-jdk-headless e2fsprogs zip unzip curl python3 ca-certificates
+      - name: cache Android tools and base image
+        id: android
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/tinydroid-tools
+            image
+          key: macos-port-android-${{ hashFiles('tools/dev/setup.sh', 'tools/dev/sysroot.py', 'tools/mkimage.py', 'tools/dev/java.sh', 'java/build.sh', 'tools/start.used') }}
+      - name: fetch Google tools and system image, build Java services and home screen
+        run: |
+          bash tools/dev/setup.sh -y
+          bash tools/dev/java.sh
+      - name: build test APKs (simple + arm64 native)
+        run: |
+          bash tests/apk.sh tests/hello target/hello.apk
+          bash tests/apk.sh tests/macnative target/macnative.apk
+          mkdir -p test-apks
+          cp target/hello.apk target/macnative.apk test-apks/
+          ls -la target/hello.apk target/macnative.apk
+      - name: upload short-lived Android image and APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-image
+          path: |
+            image
+            test-apks
+          retention-days: 1
+          if-no-files-found: error
+
+  macos:
+    name: Build, test and package (macos-15-intel)
+    needs: image
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: download Android image and test APKs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-image
+          path: .
+      - name: macOS toolchain and runner facts
+        run: |
+          sw_vers
+          uname -m
+          sysctl -n hw.model kern.hv_vmm_present 2>/dev/null || true
+          sysctl -n machdep.cpu.brand_string 2>/dev/null || true
+          cargo --version
+          rustc --version
+          clang --version | head -1
+          ls -la image/system/framework | head
+      - name: cache cargo registry and target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-intel-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: macos-intel-${{ hashFiles('Cargo.lock') }}-
+      - name: cargo build (quick, with trace switches for tests)
+        run: cargo build --profile quick -p tinydroid
+      - name: --help smoke test
+        run: |
+          ./target/quick/tinydroid --help | head -40
+      - name: cargo unit tests
+        timeout-minutes: 30
+        run: cargo test --profile quick -p tinydroid-core -p tinydroid -- --test-threads=1
+      - name: package tar.gz (program + image + licences)
+        run: |
+          mkdir -p dist/tinydroid-macos-x86_64
+          cp target/quick/tinydroid dist/tinydroid-macos-x86_64/tinydroid
+          cp LICENSE NOTICE dist/tinydroid-macos-x86_64/
+          cp -a image dist/tinydroid-macos-x86_64/image
+          cp -a test-apks dist/tinydroid-macos-x86_64/apks
+          tar -C dist -czf dist/tinydroid-macos-x86_64.tar.gz tinydroid-macos-x86_64
+          ls -la dist/tinydroid-macos-x86_64.tar.gz
+      - name: upload short-lived tar.gz (no release)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tinydroid-macos-x86_64
+          path: dist/tinydroid-macos-x86_64.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+      - name: collect logs on failure
+        if: failure()
+        run: |
+          echo "=== failed step logs directory ==="
+          ls -la target/tests 2>/dev/null || true
+          find . -maxdepth 2 -name '*.log' -print 2>/dev/null | head -20
+      - name: report billable macOS minutes
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const r = await github.rest.actions.getWorkflowRunUsage({ owner: context.repo.owner, repo: context.repo.repo, run_id: context.runId });
+            const b = Object.fromEntries(Object.entries(r.data.billable || {}).map(([k, v]) => [k, Math.round(v.total_ms / 600) / 100]));
+            console.log('billable minutes:', JSON.stringify(b));
