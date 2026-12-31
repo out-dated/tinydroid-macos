@@ -17,7 +17,7 @@ Everything is compiled on GitHub Actions only; the local Mac is for downloading 
 - [x] Read host/core layout, platform layers (`host/src/unix`, `host/src/win`), build scripts and CI workflows.
 - [x] Private repo `out-dated/tinydroid-macos` created and confirmed private; `upstream` remote added; history kept.
 - [x] Step 1 plan approved by user.
-- [x] Step 2 CI workflow (ubuntu-24.04 image/Java job + macos-15-intel Rust/test/package job) created; first run pending.
+- [x] Step 2 CI workflow (ubuntu-24.04 image/Java job + macos-15-intel Rust/test/package job) created; macOS runs 1-4 fixed build errors; next run after code.rs self-contained fix.
 - [x] macOS host layer added under `host/src/mac/` (Mach/libproc sockets, fs, page, code, one-device claim, browser, link, no-window mode); native Cocoa window/CoreAudio and CGL GPU are still TODOs.
 - [ ] Milestone 1: program compiles and `--help` runs.
 - [ ] Milestone 2: `--serve 8080` shows Android home screen.
@@ -112,3 +112,4 @@ Workflow `.github/workflows/macos-port.yml`, manual (`workflow_dispatch`) only, 
 | 1 | https://github.com/out-dated/tinydroid-macos/actions/runs/53013793013 | ~6 macOS min (job 5m56s) | Failed at cargo build: duplicate `c_void` import in host/src/mac/page.rs; Ubuntu image + Java + APKs succeeded |
 | 2 | https://github.com/out-dated/tinydroid-macos/actions/runs/53015084239 | ~6 macOS min (job 5m56s) | Failed at cargo build: 3 type/unsafe errors in host/src/mac |
 | 3 | https://github.com/out-dated/tinydroid-macos/actions/runs/53016348312 | ~6 macOS min (job 5m49s) | Failed at cargo build: moved `env` in languages() in host/src/mac/mod.rs |
+| 4 | https://github.com/out-dated/tinydroid-macos/actions/runs/53017513845 | ~6 macOS min (job 5m51s) | Failed at cargo build: `open` extern signature in host/src/mac/code.rs; core built with warnings only |

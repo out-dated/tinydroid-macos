@@ -1,11 +1,10 @@
 //! Memory for translated code on macOS (jit in the core), and what faults have to do with it.
-//! macOS has no memfd: a privately created, unlinked file in the user's temp directory is mapped twice, once writable and once executable
-//! (W^X by separate mappings). If the system refuses executable mappings of such a file, a MAP_JIT mapping is tried; if that also fails,
-//! the core runs interpreted and says why.
+//! Self-contained (no libc crate) because core/src/a64/jit/test.rs includes this file directly in the core test build.
+//! macOS has no memfd: a privately created, unlinked file in the temp directory is mapped twice, once writable and once executable (W^X by separate mappings).
+//! If the system refuses executable mappings of such a file, a MAP_JIT mapping is tried; if that also fails, the core runs interpreted and says why.
 use tinydroid_core::a64::{jit, trap};
 use tinydroid_core::gl::jit::{provide as shaders, ROOM};
 use std::ffi::{c_char, c_int, c_void};
-use std::sync::atomic::*;
 
 extern "C" {
     fn mmap(a: *mut c_void, n: usize, p: c_int, f: c_int, fd: c_int, o: i64) -> *mut c_void;
@@ -14,11 +13,10 @@ extern "C" {
     fn ftruncate(fd: c_int, n: i64) -> c_int;
     fn close(fd: c_int) -> c_int;
     fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
-    fn open(p: *const c_char, flags: c_int, mode: c_int) -> c_int;
+    fn open(p: *const c_char, flags: c_int, ...) -> c_int;
     fn unlink(p: *const c_char) -> c_int;
-    fn sigaction(sig: c_int, act: *const libc::sigaction, old: *mut libc::sigaction) -> c_int;
+    fn sigaction(sig: c_int, act: *const Act, old: *mut Act) -> c_int;
     fn getpid() -> i32;
-    fn pthread_self() -> libc::pthread_t;
 }
 
 const MAP_FIXED: c_int = 0x10;
@@ -32,20 +30,44 @@ const PROT_WRITE: c_int = 2;
 const PROT_EXEC: c_int = 4;
 const F_PUNCHHOLE: c_int = 99;
 const MADV_DONTNEED: c_int = 4;
+const O_RDWR: c_int = 2;
+const O_CREAT: c_int = 0x200;
+const O_EXCL: c_int = 0x800;
+const O_CLOEXEC: c_int = 0x0100_0000;
+const SIGILL: c_int = 4;
+const SIGTRAP: c_int = 5;
+const SIGFPE: c_int = 8;
+const SIGBUS: c_int = 10;
+const SIGSEGV: c_int = 11;
+const SA_SIGINFO: c_int = 0x40;
+const SA_RESTART: c_int = 0x2;
+const SA_NODEFER: c_int = 0x10;
 
 #[repr(C)]
+struct Act { f: usize, mask: u32, flags: c_int }
+#[repr(C)]
 struct Fpunchhole { flags: u32, reserved: u32, offset: i64, length: i64 }
+#[repr(C)]
+struct SI { signo: i32, errno: i32, code: i32, pid: i32, uid: u32, status: i32, _pad: i32, addr: *mut c_void }
+/// macOS `ucontext_t`: 56 bytes, uc_mcontext at offset 48 points to mcontext64 (__ss at +16, __fs at +184, xmm0 at +352).
+#[repr(C)]
+struct UContext { onstack: i32, sigmask: u32, stack: [u64; 3], link: *mut UContext, mcsize: usize, mc: *mut u8 }
 
 static mut FD: c_int = -1;
 static mut RW: usize = 0;
+
+unsafe fn ts(ctx: *mut c_void) -> *mut u64 { (*(ctx as *const UContext)).mc.add(16) as *mut u64 }
+unsafe fn xmm(ctx: *mut c_void) -> *const [u64; 2] { (*(ctx as *const UContext)).mc.add(352) as *const [u64; 2] }
+unsafe fn ip_of(ctx: *mut c_void) -> usize { *ts(ctx).add(16) as usize }
 
 /// Create an unlinked file of `size` bytes in the temp directory, owned by us (0600).
 fn temp_file(size: usize) -> Result<c_int, &'static str> {
     let mut tries = 0u32;
     loop {
-        let name = std::env::temp_dir().join(format!("tinydroid-code-{}-{}-{}.bin", unsafe { getpid() }, std::process::id(), (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()) ^ tries.wrapping_mul(0x9e37_79b9)) as u32));
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()) ^ tries.wrapping_mul(0x9e37_79b9);
+        let name = std::env::temp_dir().join(format!("tinydroid-code-{}-{:08x}.bin", unsafe { getpid() }, seed));
         let c = std::ffi::CString::new(name.to_string_lossy().as_bytes()).map_err(|_| "no memory for code (name)")?;
-        let fd = unsafe { open(c.as_ptr(), libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC, 0o600) };
+        let fd = unsafe { open(c.as_ptr(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600) };
         if fd < 0 {
             tries += 1;
             if tries > 32 { return Err("no memory for code (temp file)"); }
@@ -59,7 +81,7 @@ fn temp_file(size: usize) -> Result<c_int, &'static str> {
 
 fn punch(fd: c_int, off: usize, n: usize) -> bool {
     let fp = Fpunchhole { flags: 0, reserved: 0, offset: off as i64, length: n as i64 };
-    unsafe { fcntl(fd, F_PUNCHHOLE, &fp) == 0 }
+    unsafe { fcntl(fd, F_PUNCHHOLE, &fp as *const Fpunchhole) == 0 }
 }
 
 /// Pages [a, a + n) are not written any more for now; with `all` nobody needs their contents.
@@ -98,35 +120,30 @@ pub fn provide(len: usize, less: bool, near: usize) -> Result<(), &'static str> 
         FD = fd;
         RW = settled_rw;
         install();
-        jit::provide(jit::Space { rw: settled_rw, rx: settled_rx, len, drop: drop_, traps: true }, less || rwx_alias);
+        jit::provide(jit::Space { rw: settled_rw, rx: settled_rx, len, drop: drop_, traps: true }, less);
         shaders(settled_rw + len, settled_rx + len, ROOM);
+        let _ = rwx_alias;
     }
     Ok(())
 }
 
-/// Register handlers for signals that native code of an app can cause (`catch(11)` etc. from tests).
+/// Register a handler for one signal that native code of an app can cause (`catch(11)` etc. from tests).
 pub fn catch(sig: c_int) {
-    unsafe {
-        let mut a: libc::sigaction = std::mem::zeroed();
-        a.sa_sigaction = signal as *const () as usize;
-        a.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART | libc::SA_NODEFER;
-        sigaction(sig, &a, std::ptr::null_mut());
-    }
+    let a = Act { f: signal as *const () as usize, mask: 0, flags: SA_SIGINFO | SA_RESTART | SA_NODEFER };
+    unsafe { sigaction(sig, &a, std::ptr::null_mut()); }
 }
 
-pub fn install() {
-    for s in [libc::SIGSEGV, libc::SIGBUS, libc::SIGFPE, libc::SIGILL, libc::SIGTRAP] { catch(s); }
-}
+/// Install the arithmetic/illegal-instruction handlers that the translator can raise. SIGSEGV and SIGBUS are installed by the host's page fault handler.
+pub fn install() { for s in [SIGFPE, SIGILL, SIGTRAP] { catch(s); } }
 
-/// Where translated code of the a64 JIT or of Java can be executing. Used only by the host's own diagnostics.
+/// Whether the address is inside translated code space (diagnostics only).
 #[allow(dead_code)]
 pub fn inside(_ip: usize) -> bool { false }
 
-/// A fault: registers are in the macOS thread state (qword indices equal x86 register numbers 0..15, rip 16, rflags 17; xmm at __fs). Return true if
-/// execution goes on where somebody waits for it.
+/// A fault: registers are in the macOS thread state (qword indices equal x86 register numbers 0..15, rip 16, rflags 17; xmm at __fs).
 pub unsafe fn resume(ctx: *mut c_void, a: usize) -> bool {
-    let g = super::ctx_thread_state(ctx) as *mut u64;
-    let mut r = trap::Regs { gp: std::array::from_fn(|k| *g.add(k)), ip: *g.add(16), flags: *g.add(17), xmm: super::ctx_xmm(ctx) };
+    let g = ts(ctx);
+    let mut r = trap::Regs { gp: std::array::from_fn(|k| *g.add(k)), ip: *g.add(16), flags: *g.add(17), xmm: xmm(ctx) };
     if !trap::fault(&mut r, a as u64) { return false; }
     for (k, v) in r.gp.iter().enumerate() { *g.add(k) = *v; }
     *g.add(16) = r.ip;
@@ -134,27 +151,17 @@ pub unsafe fn resume(ctx: *mut c_void, a: usize) -> bool {
     true
 }
 
-extern "C" fn signal(sig: c_int, info: *const libc::siginfo_t, ctx: *mut c_void) {
+extern "C" fn signal(sig: c_int, info: *const SI, ctx: *mut c_void) {
     unsafe {
-        if sig == libc::SIGFPE {
+        if sig == SIGFPE {
             // reset the floating-point control word: invalid is unmasked again, as the interpreter expects
-            let uc = &*(ctx as *const super::UContext);
-            let fs = uc.uc_mcontext.add(184);
+            let uc = &*(ctx as *const UContext);
+            let fs = uc.mc.add(184);
             *(fs.add(32) as *mut u32) = 0x1f80;
         }
-        let a = if sig == libc::SIGSEGV || sig == libc::SIGBUS { (*info).si_addr as usize } else if sig == libc::SIGFPE { 0 } else { super::ctx_ip(ctx) };
-        if sig == libc::SIGSEGV || sig == libc::SIGBUS {
-            if crate::cold::fault(a) || tinydroid_core::ghost::fault(a) || tinydroid_core::ghost::there(a) { return; }
-            if resume(ctx, a) { return; }
-            // restore the default and let it happen again
-            let mut d: libc::sigaction = std::mem::zeroed();
-            d.sa_sigaction = libc::SIG_DFL;
-            sigaction(sig, &d, std::ptr::null_mut());
-            return;
-        }
+        let a = if sig == SIGSEGV || sig == SIGBUS { (*info).addr as usize } else if sig == SIGFPE { 0 } else { ip_of(ctx) };
         if resume(ctx, a) { return; }
-        let mut d: libc::sigaction = std::mem::zeroed();
-        d.sa_sigaction = libc::SIG_DFL;
+        let d = Act { f: 0, mask: 0, flags: 0 };
         sigaction(sig, &d, std::ptr::null_mut());
     }
 }
@@ -183,23 +190,20 @@ pub fn java(len: usize, more: usize) -> Result<tinydroid_core::dj::Space, &'stat
         let all = mmap(std::ptr::null_mut(), len + more, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
         let mut rwx_alias = false;
         let rx = if all == bad { bad } else { mmap(all, len, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0) };
-        let (rx, more) = if rx == all {
-            (all as usize, more)
+        let rx = if rx == all {
+            all as usize
         } else {
             if all != bad { munmap(all, len + more); }
-            // fallback: MAP_JIT writable+executable alias with room behind for shelves
             let base = mmap(std::ptr::null_mut(), len + more, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
             let m = if base == bad { bad } else { mmap(base, len, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT | MAP_FIXED, -1, 0) };
             if m != base { if base != bad { munmap(base, len + more); } close(fd); return Err("the system does not allow translated code"); }
             munmap(rw, len);
             rwx_alias = true;
-            (base as usize, more)
+            base as usize
         };
         DFD = fd;
         DRW = if rwx_alias { rx } else { rw as usize };
-        // When rw and rx are one mapping, both aliases are the same address.
         let rw_addr = if rwx_alias { rx } else { rw as usize };
-        if rwx_alias { DFD = fd; }
         Ok(tinydroid_core::dj::Space { rw: rw_addr, rx, len, more, drop: ddrop })
     }
 }
