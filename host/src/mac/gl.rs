@@ -20,6 +20,9 @@ extern "C" {
 }
 
 pub struct Cgl { pix: Pix, lib: *mut c_void }
+/// macOS OpenGL 4.1 core lacks glInvalidateFramebuffer (OpenGL 4.3 / ES 3.0). It is a hint that a framebuffer's
+/// contents may be discarded; doing nothing keeps the contents and is valid.
+unsafe extern "C" fn invalidate_noop(_target: u32, _num: i32, _attachments: *const u32) {}
 /// `big`: unused, macOS has no OpenGL ES here; the core always gets desktop OpenGL from this driver.
 pub fn open(_big: bool) -> Result<Box<dyn Driver>, String> {
     unsafe {
@@ -48,7 +51,15 @@ impl Driver for Cgl {
     fn current(&mut self, c: u64) -> bool {
         unsafe { CGLSetCurrentContext(if c == 0 { std::ptr::null_mut() } else { c as Ctx }) == 0 }
     }
-    fn address(&mut self, n: &CStr) -> usize { unsafe { dlsym(self.lib, n.as_ptr()) as usize } }
+    fn address(&mut self, n: &CStr) -> usize {
+        unsafe {
+            let p = dlsym(self.lib, n.as_ptr()) as usize;
+            if p != 0 { return p; }
+            if n.to_bytes() == b"glInvalidateFramebuffer" { return invalidate_noop as *const () as usize; }
+            if n.to_bytes() == b"glInvalidateSubFramebuffer" { return 0; }
+            0
+        }
+    }
     // desktop OpenGL (4.1 core); the core adapts shaders and calls for a non-ES driver
     fn es(&self) -> bool { false }
     fn window(&mut self, _c: u64) -> Option<(i32, i32)> { None }

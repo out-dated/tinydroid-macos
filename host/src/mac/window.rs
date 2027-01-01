@@ -283,6 +283,7 @@ fn open(w: i32, h: i32) {
         let pool = objc_autoreleasePoolPush();
         let app: Id = msg0(cls(c"NSApplication"), sel("sharedApplication"));
         msg1::<(), i64>(app, sel("setActivationPolicy:"), 0);
+        msg0::<()>(app, sel("finishLaunching"));
         setup_menu(app);
         let cs = content_size(w, h);
         let content = NSRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { w: cs.0, h: cs.1 } };
@@ -300,7 +301,6 @@ fn open(w: i32, h: i32) {
         msg1::<(), CGSize>(win, sel("setContentMinSize:"), CGSize { w: cs.0.min(240.0), h: cs.1.min(240.0) });
         msg0::<()>(win, sel("center"));
         msg1::<(), Id>(win, sel("makeKeyAndOrderFront:"), std::ptr::null_mut());
-        msg0::<()>(app, sel("finishLaunching"));
         msg1::<(), i8>(app, sel("activateIgnoringOtherApps:"), 1);
         if let Ok(mut g) = G.lock() {
             *g = Some(Inner { win, view, frame: Some(Frame::new(w, h)), inputs: vec![], say: None, typing: false, down: false, held: vec![], title: "Tinydroid".into(), dirty: true, full: false, view_size: cs, rebuild: false });

@@ -248,6 +248,16 @@ unsafe fn fell(a: usize, ctx: *mut libc::c_void) {
 
 pub unsafe fn segv(_: i32, i: *mut libc::siginfo_t, ctx: *mut libc::c_void) {
     let a = (*i).si_addr as usize;
+    if crate::cold::mine() {
+        // the fault happened on the thread that holds the cold-memory lock: print where (no allocation in a signal handler)
+        let ip = super::ctx_ip(ctx);
+        let hex = b"0123456789abcdef";
+        let mut m = *b"tinydroid: cold-lock fault addr=0x0000000000000000 ip=0x0000000000000000\n";
+        let put = |v: usize, d: &mut [u8]| { for k in 0..16 { d[k] = hex[(v >> ((15 - k) * 4)) & 15]; } };
+        put(a, &mut m[34..50]);
+        put(ip, &mut m[56..72]);
+        libc::write(2, m.as_ptr() as *const _, m.len());
+    }
     #[cfg(all(feature = "trace", target_arch = "x86_64"))]
     crate::prof::asked(a, ctx);
     #[cfg(all(feature = "trace", target_arch = "x86_64"))]
