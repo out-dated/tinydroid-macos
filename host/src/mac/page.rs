@@ -39,9 +39,11 @@ pub fn protect(a: usize, n: usize, p: i32) -> bool {
     unsafe { libc::mprotect(a as *mut c_void, n, prot) == 0 }
 }
 
+/// Raw system calls: `libc::madvise`/`libc::mincore` resolve to the hooks at the end of this file, which call back into cold.rs.
+unsafe fn sys(n: c_int, a: usize, b: usize, c: usize, d: usize) -> isize { libc::syscall(n, a, b, c, d) as isize }
 /// Which of n pages take memory? Bit 0 of a byte for each. Darwin mincore writes a char per page.
 pub fn there(a: usize, n: usize, out: *mut u8) -> bool {
-    unsafe { libc::mincore(a as *const c_void, n * PAGE, out as *mut libc::c_char) == 0 }
+    unsafe { sys(78, a, n * PAGE, out as usize, 0) == 0 }
 }
 
 /// Which of n pages have contents of their own, and not those of a file? Use mach_vm_page_query on this task.
@@ -72,7 +74,7 @@ pub fn cage() -> (usize, usize) { super::fs::cage() }
 
 /// The contents are not needed any more. Who may use the pages does not change. On Darwin anonymous pages with MADV_DONTNEED may stay dirty; MADV_FREE_REUSABLE marks them reclaimable.
 pub fn drop(a: usize, n: usize) {
-    unsafe { libc::madvise(a as *mut c_void, n, libc::MADV_DONTNEED); }
+    unsafe { sys(75, a, n, libc::MADV_DONTNEED as usize, 0); }
 }
 pub fn blank(a: usize, n: usize) { drop(a, n); }
 pub fn zero(a: usize, n: usize) -> bool { drop(a, n); true }
