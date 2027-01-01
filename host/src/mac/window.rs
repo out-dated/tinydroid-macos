@@ -138,7 +138,7 @@ pub struct Window { pub inputs: Vec<In>, pub say: Option<String>, pub gone: bool
 impl Window {
     pub fn new() -> Window { Window { inputs: vec![], say: None, gone: false } }
     pub fn open(&mut self, w: i32, h: i32) { open(w, h); }
-    pub fn become(&mut self, w: i32, h: i32) { if G.lock().map_or(true, |g| g.is_none()) { open(w, h); } else { self.turned(w, h); } }
+    pub fn adopt(&mut self, w: i32, h: i32) { if G.lock().map_or(true, |g| g.is_none()) { open(w, h); } else { self.turned(w, h); } }
     pub fn keep(&mut self) -> String { hide(); "mac".into() }
     pub fn turned(&mut self, w: i32, h: i32) {
         let (win, cs) = {

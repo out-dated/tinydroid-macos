@@ -13,7 +13,7 @@ impl Screen {
     pub fn new() -> Result<Screen, String> { Ok(Screen { w: Window::new(), s: Speaker::default(), data: String::new(), open: None, close: false }) }
     pub fn resume(_s: &str) -> Option<Screen> { None }
     pub fn fit(&mut self) -> (i32, i32, i32) { window::fit() }
-    pub fn begin(&mut self, new: bool, w: i32, h: i32, data: &str) { self.data = data.into(); if new { self.w.open(w, h); } else { self.w.become(w, h); } }
+    pub fn begin(&mut self, new: bool, w: i32, h: i32, data: &str) { self.data = data.into(); if new { self.w.open(w, h); } else { self.w.adopt(w, h); } }
 }
 impl Front for Screen {
     fn keep(&mut self) -> Option<String> { self.s.close(); Some(self.w.keep()) }
