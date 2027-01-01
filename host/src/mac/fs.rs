@@ -368,9 +368,12 @@ pub fn names(p: &str) -> Result<Vec<String>, i32> {
     if fd < 0 { return Err(last()); }
     let mut v = vec![];
     let mut b = [0u64; 512];
+    // getdirentries64 needs a place for the position; a null pointer fails with EFAULT
+    let mut base: i64 = 0;
     loop {
-        let n = unsafe { libc::syscall(344, fd, b.as_mut_ptr(), 4096, std::ptr::null_mut::<i64>()) };
-        if n <= 0 { break; }
+        let n = unsafe { libc::syscall(344, fd, b.as_mut_ptr(), 4096, &mut base) };
+        if n < 0 { let e = last(); unsafe { libc::close(fd); } return Err(e); }
+        if n == 0 { break; }
         let d = unsafe { std::slice::from_raw_parts(b.as_ptr() as *const u8, n as usize) };
         let mut i = 0;
         while i + 21 < d.len() {
@@ -607,16 +610,6 @@ mod tests {
         f.mkdir(&format!("{c}/apk")).unwrap();
         for i in 0..9u8 { let h = f.open(&format!("{c}/apk/{i}"), O_CREAT | 1, 0o600).unwrap(); f.write(h, 0, &[i; 1000]).unwrap(); f.close(h); }
         let moved = |t: &str| (0..9).filter(|i| std::fs::read_link(format!("{t}{c}/apk/{i}")).is_ok()).count();
-        {
-            let mut ram = vec![];
-            walk(&at("ram"), &mut |p, m| ram.push((p, m.len())));
-            let mut diskv = vec![];
-            walk(&at("disk"), &mut |p, m| diskv.push((p, m.len())));
-            eprintln!("DIAG most={} grown={} ram_inside={} names_ram={:?}", f.most, f.grown, f.inside(&format!("{c}/apk/0")), names(&at("ram")));
-            eprintln!("DIAG ram_files={ram:?} disk_files={diskv:?}");
-            for i in 0..9u8 { let p = format!("{}{c}/apk/{i}", at("ram")); eprintln!("DIAG {i}: md={:?} link={:?}", std::fs::symlink_metadata(&p).map(|m| (m.is_file(), m.is_dir(), m.len())), std::fs::read_link(&p)); }
-            eprintln!("DIAG fleeting={} cache={:?}", disk::fleeting(&format!("{c}/apk/0")), disk::cache(&format!("{c}/apk/0")));
-        }
         assert!(moved(&at("ram")) > 3, "{}", moved(&at("ram")));
         for _ in 0..2 {
             std::fs::write(&stray, "x").unwrap();

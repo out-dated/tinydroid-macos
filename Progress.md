@@ -20,7 +20,7 @@ Everything is compiled on GitHub Actions only; the local Mac is for downloading 
 - [x] Step 2 CI workflow (ubuntu-24.04 image/Java job + macos-15-intel Rust/test/package job) created; macOS runs 1-4 fixed build errors; next run after code.rs self-contained fix.
 - [x] GitHub Actions billing block resolved: repo made public (user instruction), public-repo minutes are free.
 - [x] Milestone 1 (compile): macOS `cargo build --profile quick -p tinydroid` succeeded in run 6.
-- [ ] Milestone 1 (unit tests): core `a64` example included Linux `code.rs`; fixed to use `host/src/mac/code.rs` on macOS, rerunning.
+- [ ] Milestone 1 (unit tests): 23 of 24 host unit tests pass on macOS; `names()` passed a null `basep` to `getdirentries64` (EFAULT) so directory walks saw nothing; fixed, rerunning.
 - [x] macOS host layer added under `host/src/mac/` (Mach/libproc sockets, fs, page, code, one-device claim, browser, link, no-window mode); native Cocoa window/CoreAudio and CGL GPU are still TODOs.
 - [ ] Milestone 1: program compiles and `--help` runs.
 - [ ] Milestone 2: `--serve 8080` shows Android home screen.
@@ -118,3 +118,5 @@ Workflow `.github/workflows/macos-port.yml`, manual (`workflow_dispatch`) only, 
 | 4 | https://github.com/out-dated/tinydroid-macos/actions/runs/53017513845 | ~6 macOS min (job 5m51s) | Failed at cargo build: `open` extern signature in host/src/mac/code.rs; core built with warnings only |
 | 5 | https://github.com/out-dated/tinydroid-macos/actions/runs/53018916871 | 0 macOS min (job not started) | BLOCKED by GitHub billing/spending limit; macOS job skipped; 4 failed macOS runs so far |
 | 6 | https://github.com/out-dated/tinydroid-macos/actions/runs/53077499576 | ~13 macOS min | Repo made public; cargo build succeeded; unit tests failed linking core example `a64` (included Linux code.rs); fixed in next commit |
+| 7 | https://github.com/out-dated/tinydroid-macos/actions/runs/53079267396 | ~12 macOS min | Unit tests compile and run; 23/24 host tests pass; `os::fs::tests::a_cache_that_is_half_on_the_disk` fails |
+| 8 | https://github.com/out-dated/tinydroid-macos/actions/runs/53084822046 | ~16 macOS min | Diagnostic run: `host/src/mac/fs.rs::names()` passed null `basep` to `getdirentries64` (EFAULT) and returned empty; fixed to pass a valid pointer |
