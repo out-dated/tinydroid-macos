@@ -131,3 +131,7 @@ Workflow `.github/workflows/macos-port.yml`, manual (`workflow_dispatch`) only, 
 | 14 | https://github.com/out-dated/tinydroid-macos/actions/runs/53110819251 | ~12 macOS min | First attempt failed on a GitHub artifact-download network timeout; rerun success. Fix: mac `page::drop`/`page::there` use raw syscalls, so cold's own `madvise`/`mincore` no longer hit the interposed hooks and re-enter `hold()`. Default window with packing on stays alive and shows the home screen |
 | 15 | https://github.com/out-dated/tinydroid-macos/actions/runs/53119900365 | ~10 macOS min | Failed to compile: ObjC calls in `Window::turned` needed an `unsafe` block |
 | 16 | https://github.com/out-dated/tinydroid-macos/actions/runs/53121260109 | ~12 macOS min | Success: window fast frame path (whole-band memcpy, `CALayer` contents presentation, no synchronous `display`). Windowed video ~22-31 fps (was ~14); headless video 30 fps. Payback 2 shows the Google Play services error dialog after its intro video; blocked on missing GMS (documented limitation) |
+
+## Local tests (run 16 binary; no CI run)
+
+- Payback 2 GMS dialog dismissed by a touch at the OK button (bbox 919,428-954,447) using a WebSocket client on `--serve 8099` (test tool kept outside the repo). After OK the log shows the game engine running (libpayback2.so, OpenGL calls) at ~40-55 fps in serve mode; frames after OK are black because the game needs a native window EGL surface. Native window tests were not usable while another app was fullscreen on the Mac.

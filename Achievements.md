@@ -29,9 +29,15 @@ Earlier fixed blockers (runs 1-10): macOS host layer (`host/src/mac/`), `getdire
 - Behind the dialog the native engine (libpayback2.so, EGL/GLES) runs and repaints a black 1280x720 frame at ~10-20 fps (window) / ~45 fps (headless, `trial` 2 threads). Why it renders black and whether gameplay would work after OK was not established; script `tap` is refused for release apps by policy, and GUI clicking was unreliable while the Mac was in use.
 - To get Payback 2 at 60 fps we would need an APK version that does not require Google Play services (or the user's decision on how to handle that), and further speed work (see Todos).
 
+## Payback 2 after clicking OK (local test with the run 16 binary)
+
+- The GMS dialog can be dismissed: a WebSocket client on the `--serve 8099` screen (built as /tmp/wsclient.c, not in the repo) sent a touch at the OK button (bbox 919,428-954,447; click at 936,437), like a click on that button in a window. After that the log shows the game engine running: `libpayback2.so` loads, OpenGL calls appear, and steady fps lines (about 40-55 fps) appear.
+- The frames sent after OK in serve mode are still black: Payback 2 renders into its own EGL window surface, and serve mode has no native window (`gl` surface 0). So visible gameplay in serve mode was not confirmed.
+- In serve mode (after OK) the ledger shows ~52-55 fps (18.0-18.5 ms per frame): ARM ~3 ms, system functions ~8 ms (40 calls), drawing ~2.5 ms, to the window ~2.6-2.8 ms, idle ~1.5-2 ms. The video phase runs ~30 fps in serve mode. These numbers include the serve frame encoding, not just the game.
+
 ## Todos (open, not faked)
 
-- [ ] Payback 2 / other GMS-dependent games: blocked on the Google Play services requirement (project does not add or fake GMS). Try an APK version that runs without Play services if the user wants.
+- [ ] Payback 2 / other GMS-dependent games: still need an APK version that runs without Play services (project does not add or fake GMS). Clicking the dialog OK works (via the served screen), but the game renders into its EGL window surface, which serve mode does not provide; visible gameplay needs the native window.
 - [ ] "to the window" cost: still ~9-12 ms per 1280x720 frame on macOS. Check why the whole-band memcpy path still reports ~9 ms (maybe not hit, or band copies + `G` lock), then optimise.
 - [ ] Direct-to-window GL presentation (macOS): the GPU currently renders offscreen with CGL; frames are read back, composited on the CPU and drawn via `CALayer`. Payback 2's native EGL window surface should be able to present straight into the window (like Windows `host/src/win/gl.rs`), removing `drawing` + `to the window` costs.
 - [ ] Drag and drop of APK files onto the native window (the home screen "Open APK" picker works).
