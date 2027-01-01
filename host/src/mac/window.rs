@@ -75,11 +75,24 @@ struct Frame { w: i32, h: i32, px: Vec<u8>, image: *mut c_void, provider: *mut c
 impl Frame {
     fn new(w: i32, h: i32) -> Frame { Frame { w, h, px: vec![0u8; (w.max(1) as usize) * (h.max(1) as usize) * 4], image: std::ptr::null_mut(), provider: std::ptr::null_mut(), space: std::ptr::null_mut() } }
     unsafe fn ensure(&mut self) {
-        if !self.image.is_null() { return; }
+        if !self.provider.is_null() { return; }
         self.space = CGColorSpaceCreateDeviceRGB();
         self.provider = CGDataProviderCreateWithData(std::ptr::null_mut(), self.px.as_ptr() as *const c_void, self.px.len(), std::ptr::null());
+    }
+    unsafe fn ensure_image(&mut self) {
+        if !self.image.is_null() { return; }
+        self.ensure();
         // RGBA in memory, alpha unused (always 0xff): 32-bit big-endian component order, last component skipped
         self.image = CGImageCreate(self.w as usize, self.h as usize, 8, 32, self.w as usize * 4, self.space, 0x4000 | 5, self.provider, std::ptr::null(), 0, 0);
+    }
+    /// A new image over the same pixels: the layer sees it as new contents, so it draws it again.
+    unsafe fn fresh_image(&mut self) -> *mut c_void {
+        self.ensure();
+        if self.image.is_null() { self.ensure_image(); return self.image; }
+        let old = self.image;
+        self.image = CGImageCreate(self.w as usize, self.h as usize, 8, 32, self.w as usize * 4, self.space, 0x4000 | 5, self.provider, std::ptr::null(), 0, 0);
+        CGImageRelease(old);
+        self.image
     }
     unsafe fn release(&mut self) {
         if !self.image.is_null() { CGImageRelease(self.image); self.image = std::ptr::null_mut(); }
@@ -144,6 +157,15 @@ impl Window {
         let (win, cs) = {
             let mut g = match G.lock() { Ok(g) => g, Err(_) => return };
             let Some(g) = g.as_mut() else { return };
+            let layer: Id = msg0(g.view, sel("layer"));
+            if !layer.is_null() {
+                let pool = objc_autoreleasePoolPush();
+                msg0::<()>(cls(c"CATransaction"), sel("begin"));
+                msg1::<(), i8>(cls(c"CATransaction"), sel("setDisableActions:"), 1);
+                msg1::<(), Id>(layer, sel("setContents:"), std::ptr::null_mut());
+                msg0::<()>(cls(c"CATransaction"), sel("commit"));
+                objc_autoreleasePoolPop(pool);
+            }
             if let Some(f) = g.frame.take() { drop(f); }
             g.frame = Some(Frame::new(w, h));
             g.dirty = true;
@@ -167,21 +189,43 @@ impl Window {
         let y0 = (part.t - all.t).max(0) as i64;
         let pw = part.w().max(0) as i64;
         let short = stride < part.w() as usize * 4;
-        let mut row = 0i64;
-        for line in px.chunks_exact(stride) {
-            let y = y0 + row;
-            row += 1;
-            if y < 0 || y >= fh { continue; }
-            for x in 0..pw.min(fw - x0).max(0) {
-                let (r, g_, b) = if short {
-                    let v = line[x as usize * 2] as u32 | (line[x as usize * 2 + 1] as u32) << 8;
-                    ((v >> 11) << 3 | (v >> 13), (v >> 5 & 63) << 2 | (v >> 9 & 3), (v & 31) << 3 | (v >> 2 & 7))
+        let ph = part.h().max(0) as i64;
+        // a whole-width band of an RGBA frame is one copy
+        if !short && x0 == 0 && pw == all.w() as i64 && all.w() as i64 == fw && stride == fw as usize * 4 {
+            let ybeg = y0.max(0);
+            let yend = (y0 + ph).min(fh);
+            if yend > ybeg {
+                let src = (ybeg - y0) as usize * stride;
+                let dst = ybeg as usize * fw as usize * 4;
+                let len = (yend - ybeg) as usize * stride;
+                let n = len.min(px.len().saturating_sub(src)).min(f.px.len().saturating_sub(dst));
+                f.px[dst..dst + n].copy_from_slice(&px[src..src + n]);
+            }
+        } else {
+            let mut row = 0i64;
+            for line in px.chunks_exact(stride) {
+                let y = y0 + row;
+                row += 1;
+                if y < 0 || y >= fh { continue; }
+                let cnt = pw.min(fw - x0).max(0);
+                if !short {
+                    for x in 0..cnt {
+                        let o = x as usize * 4;
+                        let d = ((y * fw + x0 + x) * 4) as usize;
+                        if d + 3 < f.px.len() && o + 3 < line.len() { f.px[d..d + 4].copy_from_slice(&line[o..o + 4]); }
+                    }
                 } else {
-                    let o = x as usize * 4;
-                    (line[o] as u32, line[o + 1] as u32, line[o + 2] as u32)
-                };
-                let d = ((y * fw + x0 + x) * 4) as usize;
-                if d + 3 < f.px.len() { f.px[d] = r as u8; f.px[d + 1] = g_ as u8; f.px[d + 2] = b as u8; f.px[d + 3] = 255; }
+                    for x in 0..cnt {
+                        let v = line[x as usize * 2] as u32 | (line[x as usize * 2 + 1] as u32) << 8;
+                        let d = ((y * fw + x0 + x) * 4) as usize;
+                        if d + 3 < f.px.len() {
+                            f.px[d] = ((v >> 11) << 3 | (v >> 13)) as u8;
+                            f.px[d + 1] = ((v >> 5 & 63) << 2 | (v >> 9 & 3)) as u8;
+                            f.px[d + 2] = ((v & 31) << 3 | (v >> 2 & 7)) as u8;
+                            f.px[d + 3] = 255;
+                        }
+                    }
+                }
             }
         }
         if !more { g.dirty = true; }
@@ -199,7 +243,25 @@ impl Window {
         };
         self.inputs.extend(ev);
         unsafe {
-            if dirty && !view.is_null() { msg0::<()>(view, sel("display")); }
+            if dirty && !view.is_null() {
+                let layer: Id = msg0(view, sel("layer"));
+                if !layer.is_null() {
+                    let img = {
+                        let mut g = match G.lock() { Ok(g) => g, Err(_) => return };
+                        match g.as_mut().and_then(|g| g.frame.as_mut()) { Some(f) => f.fresh_image(), None => std::ptr::null_mut() }
+                    };
+                    if !img.is_null() {
+                        let pool = objc_autoreleasePoolPush();
+                        msg0::<()>(cls(c"CATransaction"), sel("begin"));
+                        msg1::<(), i8>(cls(c"CATransaction"), sel("setDisableActions:"), 1);
+                        msg1::<(), Id>(layer, sel("setContents:"), img as Id);
+                        msg0::<()>(cls(c"CATransaction"), sel("commit"));
+                        objc_autoreleasePoolPop(pool);
+                    }
+                } else {
+                    msg0::<()>(view, sel("display"));
+                }
+            }
         }
     }
     pub fn named(&mut self, t: &str) {
@@ -294,6 +356,17 @@ fn open(w: i32, h: i32) {
         let view: Id = msg1::<Id, NSRect>(valloc, sel("initWithFrame:"), content);
         msg1::<(), Id>(win, sel("setContentView:"), view);
         msg1::<(), Id>(win, sel("makeFirstResponder:"), view);
+        let black: Id = msg0(cls(c"NSColor"), sel("blackColor"));
+        if !black.is_null() {
+            msg1::<(), Id>(win, sel("setBackgroundColor:"), black);
+            let cg: *mut c_void = msg0(black, sel("CGColor"));
+            msg1::<(), i8>(view, sel("setWantsLayer:"), 1);
+            let layer: Id = msg0(view, sel("layer"));
+            if !layer.is_null() {
+                msg1::<(), *mut c_void>(layer, sel("setBackgroundColor:"), cg);
+                msg1::<(), Id>(layer, sel("setContentsGravity:"), nsstr("resizeAspect"));
+            }
+        }
         msg1::<(), Id>(win, sel("setDelegate:"), view);
         msg1::<(), i8>(win, sel("setReleasedWhenClosed:"), 0);
         msg1::<(), Id>(win, sel("setTitle:"), nsstr("Tinydroid"));
@@ -408,7 +481,7 @@ unsafe extern "C" fn draw_rect(this: Id, _: Sel, _r: NSRect) {
         let mut g = match G.lock() { Ok(g) => g, Err(_) => return };
         let Some(g) = g.as_mut() else { return };
         let Some(f) = g.frame.as_mut() else { return };
-        f.ensure();
+        f.ensure_image();
         let b: NSRect = ms0(this, sel("bounds"));
         g.view_size = (b.size.w, b.size.h);
         let ns: Id = msg0(cls(c"NSGraphicsContext"), sel("currentContext"));
