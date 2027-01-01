@@ -48,7 +48,7 @@ struct Act { f: usize, mask: u32, flags: c_int }
 #[repr(C)]
 struct Fpunchhole { flags: u32, reserved: u32, offset: i64, length: i64 }
 #[repr(C)]
-struct SI { signo: i32, errno: i32, code: i32, pid: i32, uid: u32, status: i32, _pad: i32, addr: *mut c_void }
+struct SI { signo: i32, errno: i32, code: i32, pid: i32, uid: u32, status: i32, addr: *mut c_void }
 /// macOS `ucontext_t`: 56 bytes, uc_mcontext at offset 48 points to mcontext64 (__ss at +16, __fs at +184, xmm0 at +352).
 #[repr(C)]
 struct UContext { onstack: i32, sigmask: u32, stack: [u64; 3], link: *mut UContext, mcsize: usize, mc: *mut u8 }
