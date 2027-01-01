@@ -17,7 +17,7 @@ static ONE: Mutex<()> = Mutex::new(());
 fn start(less: bool) -> MutexGuard<'static, ()> {
     let g = ONE.lock().unwrap_or_else(|e| e.into_inner());
     static mut DONE: bool = false;
-    unsafe { if !DONE { DONE = true; code::provide(4 << 20, false, 0).unwrap(); #[cfg(unix)] code::catch(11); #[cfg(windows)] code::catch(); } }
+    unsafe { if !DONE { DONE = true; code::provide(4 << 20, false, 0).unwrap(); #[cfg(unix)] code::catch(11); #[cfg(target_os = "macos")] code::catch(10); #[cfg(windows)] code::catch(); } }
     // other tests go on interpreting
     off();
     let j = jit().unwrap();
