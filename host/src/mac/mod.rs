@@ -12,6 +12,8 @@ pub mod page;
 pub mod real;
 pub mod screen;
 pub mod sock;
+mod sound;
+mod window;
 
 /// A process-wide lock for the mutable tables that Mach traps read (only reached from the fault handler and from page.rs threads).
 pub static HEAP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -102,7 +104,7 @@ pub fn translate() -> Result<(), &'static str> {
 #[cfg(target_arch = "x86_64")]
 pub fn java_code() -> Result<tinydroid_core::dj::Space, &'static str> {
     page::catch();
-    code::java(32 << 20, 16 << 20)
+    code::java(64 << 20, 16 << 20)
 }
 
 /// What the system says about the memory, for the log.
@@ -287,8 +289,15 @@ pub fn again(args: &[String]) -> ! {
     panic!("exec: {e}")
 }
 
-/// A game runs: this process may take more of the computer than others. Not without asking somebody here.
-pub fn game(_on: bool) {}
+/// A game runs: this process may take more of the computer than others. macOS: user-interactive QoS for this thread
+/// (and a little more priority for the whole process, which needs no privileges for that).
+pub fn game(on: bool) {
+    extern "C" { fn pthread_set_qos_class_self_np(class: u32, priority: i32) -> i32; }
+    unsafe {
+        pthread_set_qos_class_self_np(if on { 0x21 } else { 0x15 }, 0);
+        libc::setpriority(0, 0, if on { -5 } else { 0 });
+    }
+}
 pub fn crowd() { sock::crowd(); }
 
 /// Keep a socket open over `again`.

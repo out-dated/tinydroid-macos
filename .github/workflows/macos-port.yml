@@ -34,9 +34,10 @@ jobs:
         run: |
           bash tests/apk.sh tests/hello target/hello.apk
           bash tests/apk.sh tests/macnative target/macnative.apk
+          bash tests/apk.sh tests/macgl target/macgl.apk
           mkdir -p test-apks
-          cp target/hello.apk target/macnative.apk test-apks/
-          ls -la target/hello.apk target/macnative.apk
+          cp target/hello.apk target/macnative.apk target/macgl.apk test-apks/
+          ls -la target/hello.apk target/macnative.apk target/macgl.apk
       - name: upload short-lived Android image and APKs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

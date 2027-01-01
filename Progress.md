@@ -13,6 +13,8 @@ Everything is compiled on GitHub Actions only; the local Mac is for downloading 
 
 ## Current status
 
+See [Achievements.md](Achievements.md) for the milestone/Todo summary.
+
 - [x] Read README, LICENSE, NOTICE and `docs/` (`README`, `building`, `architecture`, `testing`, `usage` referenced).
 - [x] Read host/core layout, platform layers (`host/src/unix`, `host/src/win`), build scripts and CI workflows.
 - [x] Private repo `out-dated/tinydroid-macos` created and confirmed private; `upstream` remote added; history kept.
@@ -23,10 +25,11 @@ Everything is compiled on GitHub Actions only; the local Mac is for downloading 
 - [ ] Milestone 1 (unit tests): host 24/24 pass; core 239/254 pass, 4 `little_room` tests failed because the self-contained `siginfo_t` in `host/src/mac/code.rs` had an extra pad field so `si_addr` was read at offset 32 instead of 24; fixed, rerunning.
 - [x] macOS host layer added under `host/src/mac/` (Mach/libproc sockets, fs, page, code, one-device claim, browser, link, no-window mode); native Cocoa window/CoreAudio and CGL GPU are still TODOs.
 - [ ] Milestone 1: program compiles and `--help` runs.
-- [ ] Milestone 2: `--serve 8080` shows Android home screen.
-- [ ] Milestone 3: simple APK without native code installs and opens.
-- [ ] Milestone 4: APK with arm64 native libraries works.
-- [ ] Milestone 5 (later): native macOS window and sound.
+- [x] Milestone 2: `--serve 8080` shows Android home screen (verified on the Mac, 720x1280, 46 MB RAM).
+- [x] Milestone 3: simple APK without native code installs and opens (`tests/hello.apk`).
+- [x] Milestone 4: APK with arm64 native libraries works (`tests/macnative.apk`: `value=42 name=arm64-native-ok`).
+- [x] Run 11 succeeded: 24 host tests + 243 core tests, artifact downloaded and tested locally.
+- [ ] Milestone 5: native macOS window, CoreAudio sound and CGL OpenGL for games (implemented in this change; CI and Mac check pending).
 
 ## Step 1 plan: platform dependencies and macOS replacements
 

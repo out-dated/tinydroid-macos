@@ -158,7 +158,11 @@ impl Card {
         let v = |c: &Card, e: u32| { let mut v = 0; c.glGetIntegerv(e, &mut v); v };
         let (ver, n) = ((v(&c, 0x821b), v(&c, 0x821c)), v(&c, 0x821d));
         (c.name, c.short) = (format!("{renderer} ({vendor}), {version}"), renderer.len());
-        if ver.0 < 3 || !es && ver < (4, 3) { return Err(format!("{} is too old", c.name)); }
+        #[cfg(target_os = "macos")]
+        const DESKTOP_MIN: (i32, i32) = (4, 1);
+        #[cfg(not(target_os = "macos"))]
+        const DESKTOP_MIN: (i32, i32) = (4, 3);
+        if ver.0 < 3 || !es && ver < DESKTOP_MIN { return Err(format!("{} is too old", c.name)); }
         let have: Vec<String> = (0..n.clamp(0, 4096) as u32).map(|k| s(c.glGetStringi(0x1f03, k))).collect();
         let n = v(&c, 0x86a2).clamp(0, 1024) as usize;
         let mut packed = vec![0i32; n + 64];

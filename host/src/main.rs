@@ -195,7 +195,7 @@ fn wrote() -> String { format!("written to the disk: {:.1} MB; only in RAM: {:.1
 #[cfg(windows)]
 const FIRST: &str = "  (nothing)        a window with the home screen; --offline: without network\n  --check [FILE]   try out whether everything works on this computer; what comes out is a text\n";
 #[cfg(target_os = "macos")]
-const FIRST: &str = "  --serve PORT     the native macOS window is not implemented yet; with --serve the screen is a page in the browser\n";
+const FIRST: &str = "  (nothing)        a native macOS window with the home screen; --offline: without network\n";
 #[cfg(all(not(windows), not(target_os = "macos")))]
 const FIRST: &str = "  (nothing)        a window with the home screen, on the display that DISPLAY names; --offline: without network\n";
 const HELP: &str = "  --serve PORT     show the screen at http://localhost:PORT
@@ -340,9 +340,14 @@ fn main() {
     if off { o.cfg.net = false; }
     if noadb { o.adb = None; }
     #[cfg(target_os = "macos")]
-    if o.serve.is_none() && raw.is_empty() && !o.program && !o.console && !a.iter().any(|x| x == "--script") && o.link.is_none() && !a.iter().any(|x| x == "--help" || x == "-h") {
-        eprintln!("Tinydroid for macOS has no native window yet. Use --serve 8080 and open http://localhost:8080/, or --script for headless runs.");
-        std::process::exit(2);
+    {
+        let own = a.iter().any(|x| x == "--script") && !o.fds.as_ref().is_some_and(|f| f.starts_with("mac"));
+        o.screen = o.serve.is_none() && raw.is_empty() && !o.program && !own && o.link.is_none();
+        if o.screen {
+            if !os::screen::there() { eprintln!("There is no display for a window here. With --serve 8080 the screen is a page in the browser: http://localhost:8080/"); std::process::exit(2); }
+            if !off { o.cfg.net = true; }
+            tinydroid_core::lang::speak(&language(&o));
+        }
     }
     #[cfg(target_arch = "x86_64")]
     if jit { tinydroid_core::a64::jit::offer(os::translate); tinydroid_core::dj::offer(os::java_code); }
@@ -383,7 +388,7 @@ fn main() {
 }
 /// The languages of the device, for what is said before there is one: those for this run, those that were chosen in its settings, or those of this computer. (Its folder may be another one
 /// than the one beside the program: `window_first`.)
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn language(o: &Opt) -> String {
     #[cfg(windows)]
     let var = |k| std::env::var(k).ok();
@@ -419,9 +424,9 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
     #[cfg(windows)]
     if o.window { window_first(&mut o)?; }
     // the window first: how big the device is depends on the monitor
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let mut screen = if o.screen { let old = o.fds.as_deref().and_then(os::screen::Screen::resume); let new = old.is_none(); Some((match old { Some(s) => s, None => os::screen::Screen::new().map_err(|e| format!("{e}. With --serve 8080 the screen is a page in the browser"))? }, new)) } else { None };
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some((s, new)) = &mut screen {
         if !std::env::args().any(|a| a == "--size" || a == "--tv") { let (w, h, dpi) = s.fit(); (o.cfg.w, o.cfg.h) = (w, h); if !std::env::args().any(|a| a == "--dpi") { o.cfg.dpi = dpi; } }
         s.begin(*new, o.cfg.w, o.cfg.h, &o.data);
@@ -472,7 +477,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
     let sound = std::rc::Rc::new(std::cell::RefCell::new(Sound::default()));
     let page = match o.serve { Some(p) => Some(match o.fds.as_deref().and_then(serve::Serve::resume) { Some(w) => w, None => { println!("http://localhost:{p}/"); serve::Serve::new(p)? } }), None => None };
     let page = page.map(|mut w| -> std::rc::Rc<std::cell::RefCell<dyn serve::Front>> { w.data = o.data.clone(); w.size = (o.cfg.w, o.cfg.h); std::rc::Rc::new(std::cell::RefCell::new(w)) });
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let page = page.or(screen.map(|s| -> std::rc::Rc<std::cell::RefCell<dyn serve::Front>> { std::rc::Rc::new(std::cell::RefCell::new(s.0)) }));
     let view = match &page { Some(w) => View::Front(w.clone()), #[cfg(windows)] None if o.window => View::Window, None => View::Nowhere };
     let host = Box::new(H { data: o.data.clone(), shelf: None, t0, seen: Default::default(), quiet: o.quiet, net: net::Net::new(o.cfg.net, o.proxy.clone()), sound: sound.clone(), view, fonts: Default::default() });

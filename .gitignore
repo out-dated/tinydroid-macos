@@ -9,3 +9,5 @@ __pycache__/
 /web/www/NOTICE*.txt
 /web/www/LICENSE.txt
 openjdk-classes-src.tar.gz
+
+builds/
