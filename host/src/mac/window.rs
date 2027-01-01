@@ -157,14 +157,17 @@ impl Window {
         let (win, cs) = {
             let mut g = match G.lock() { Ok(g) => g, Err(_) => return };
             let Some(g) = g.as_mut() else { return };
-            let layer: Id = msg0(g.view, sel("layer"));
-            if !layer.is_null() {
-                let pool = objc_autoreleasePoolPush();
-                msg0::<()>(cls(c"CATransaction"), sel("begin"));
-                msg1::<(), i8>(cls(c"CATransaction"), sel("setDisableActions:"), 1);
-                msg1::<(), Id>(layer, sel("setContents:"), std::ptr::null_mut());
-                msg0::<()>(cls(c"CATransaction"), sel("commit"));
-                objc_autoreleasePoolPop(pool);
+            let view = g.view;
+            unsafe {
+                let layer: Id = msg0(view, sel("layer"));
+                if !layer.is_null() {
+                    let pool = objc_autoreleasePoolPush();
+                    msg0::<()>(cls(c"CATransaction"), sel("begin"));
+                    msg1::<(), i8>(cls(c"CATransaction"), sel("setDisableActions:"), 1);
+                    msg1::<(), Id>(layer, sel("setContents:"), std::ptr::null_mut());
+                    msg0::<()>(cls(c"CATransaction"), sel("commit"));
+                    objc_autoreleasePoolPop(pool);
+                }
             }
             if let Some(f) = g.frame.take() { drop(f); }
             g.frame = Some(Frame::new(w, h));
