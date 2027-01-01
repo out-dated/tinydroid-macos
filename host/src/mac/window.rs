@@ -194,7 +194,7 @@ impl Window {
         let short = stride < part.w() as usize * 4;
         let ph = part.h().max(0) as i64;
         // a whole-width band of an RGBA frame is one copy
-        if !short && x0 == 0 && pw == all.w() as i64 && all.w() as i64 == fw && stride == fw as usize * 4 {
+        if !short && x0 == 0 && pw == fw && stride == fw as usize * 4 {
             let ybeg = y0.max(0);
             let yend = (y0 + ph).min(fh);
             if yend > ybeg {
