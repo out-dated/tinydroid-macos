@@ -2,8 +2,11 @@
 //! a64 <lib.so> <symbols of nm> <answers: name rounds sum ms> [name ...]
 //! JIT=0 only interprets, JIT=less does without what is newer than x86-64-v2.
 use tinydroid_core::a64::cpu::*;
-#[cfg(all(unix, target_arch = "x86_64"))]
+#[cfg(all(unix, not(target_os = "macos"), target_arch = "x86_64"))]
 #[path = "../../host/src/unix/code.rs"]
+mod code;
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+#[path = "../../host/src/mac/code.rs"]
 mod code;
 #[cfg(windows)]
 #[path = "../../host/src/win/code.rs"]
