@@ -726,8 +726,9 @@ pub fn run(c: &mut Cpu, n: u32) -> (Stop, u32) {
     let enter: extern "sysv64" fn(*mut Cpu, u64) -> u64 = unsafe { std::mem::transmute(j.st.enter as usize) };
     // a way out that leads to where we go on, and when that was
     let mut link: Option<(usize, u32)> = None;
-    // tests count exactly
-    let (one, work) = if j.all { (1, 0) } else { (10, 1000) };
+    // tests count exactly; in game mode translated blocks are taken a little more often so the loop
+    // is heavier on translation time and lighter on interpreted fallback between blocks.
+    let (one, work) = if j.all { (1, 0) } else if unsafe { GAME } { (2, 5) } else { (10, 1000) };
     loop {
         if c.left <= 0 { return (Stop::Budget, used(c)); }
         // other ways to handle numbers than the usual one are for code that looks after them
@@ -776,7 +777,9 @@ pub fn run(c: &mut Cpu, n: u32) -> (Stop, u32) {
                 if n.unwrap_or(0) >= j.enough() {
                     let ins = j.stats.ins;
                     t = j.translate(c.pc, careful, j.all);
-                    c.left -= (j.stats.ins - ins) as i32 * work;
+                    // after a translation in game mode do not wait as long before we ask again; the loop
+                    // pays more in translation and less in interpreted blocks between them.
+                    c.left -= (j.stats.ins - ins) as i32 * work * if unsafe { GAME } { 2 } else { 1 };
                     // not possible: that is asked again when it has come as often once more
                     if t.is_none() { unsafe { count_set(counts, j.slots - 1, key, 0); } }
                 } else if n.is_none() { unsafe { count_first(counts, j.slots - 1, key); } }
