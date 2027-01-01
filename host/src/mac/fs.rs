@@ -607,6 +607,16 @@ mod tests {
         f.mkdir(&format!("{c}/apk")).unwrap();
         for i in 0..9u8 { let h = f.open(&format!("{c}/apk/{i}"), O_CREAT | 1, 0o600).unwrap(); f.write(h, 0, &[i; 1000]).unwrap(); f.close(h); }
         let moved = |t: &str| (0..9).filter(|i| std::fs::read_link(format!("{t}{c}/apk/{i}")).is_ok()).count();
+        {
+            let mut ram = vec![];
+            walk(&at("ram"), &mut |p, m| ram.push((p, m.len())));
+            let mut diskv = vec![];
+            walk(&at("disk"), &mut |p, m| diskv.push((p, m.len())));
+            eprintln!("DIAG most={} grown={} ram_inside={} names_ram={:?}", f.most, f.grown, f.inside(&format!("{c}/apk/0")), names(&at("ram")));
+            eprintln!("DIAG ram_files={ram:?} disk_files={diskv:?}");
+            for i in 0..9u8 { let p = format!("{}{c}/apk/{i}", at("ram")); eprintln!("DIAG {i}: md={:?} link={:?}", std::fs::symlink_metadata(&p).map(|m| (m.is_file(), m.is_dir(), m.len())), std::fs::read_link(&p)); }
+            eprintln!("DIAG fleeting={} cache={:?}", disk::fleeting(&format!("{c}/apk/0")), disk::cache(&format!("{c}/apk/0")));
+        }
         assert!(moved(&at("ram")) > 3, "{}", moved(&at("ram")));
         for _ in 0..2 {
             std::fs::write(&stray, "x").unwrap();
