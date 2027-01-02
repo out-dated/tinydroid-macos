@@ -127,6 +127,26 @@ pub fn there() -> bool {
 /// The device size for the window (720x1280, as on a large phone).
 pub fn fit() -> (i32, i32, i32) { (720, 1280, 320) }
 
+/// Where the graphics card can draw straight into the window: the view it draws into, where the picture is (in points,
+/// from the lower left), and its size in pixels. None: no window or no picture yet.
+pub fn gl_place() -> Option<(Id, f64, f64, f64, f64, i32, i32)> {
+    let g = G.lock().ok()?;
+    let g = g.as_ref()?;
+    let f = g.frame.as_ref()?;
+    let (vw, vh) = g.view_size;
+    let (dw, dh) = (f.w as f64, f.h as f64);
+    if vw <= 0.0 || vh <= 0.0 || dw <= 0.0 || dh <= 0.0 { return None; }
+    let k = (vw / dw).min(vh / dh);
+    let (iw, ih) = (dw * k, dh * k);
+    let (l, t) = ((vw - iw) / 2.0, (vh - ih) / 2.0);
+    let scale: f64 = unsafe {
+        let win: Id = msg0(g.view, sel("window"));
+        let s: f64 = if win.is_null() { 1.0 } else { msg0(win, sel("backingScaleFactor")) };
+        if s > 0.0 { s } else { 1.0 }
+    };
+    Some((g.view, l, t, iw, ih, (iw * scale).round() as i32, (ih * scale).round() as i32))
+}
+
 fn visible() -> (f64, f64) {
     unsafe {
         let s: Id = msg0(cls(c"NSScreen"), sel("mainScreen"));
@@ -232,6 +252,8 @@ impl Window {
             }
         }
         if !more { g.dirty = true; }
+        // the CPU picture is what is seen now: a picture of the graphics card on top of it goes away
+        if !more { super::gl::hide(); }
     }
     pub fn pump(&mut self) {
         pump_cocoa();
